@@ -74,7 +74,7 @@ def manage_farms():
         return jsonify({"farms": res.data}), 200
 
     payload = request.get_json(silent=True) or {}
-    required = ["farm_name", "lat", "lon", "crop", "telegram_chat_id"]
+    required = ["farm_name", "lat", "lon", "crop", "alert_topic"]
     if not all(payload.get(k) not in (None, "") for k in required):
         return jsonify({"error": f"Missing required fields: {required}"}), 400
 
@@ -87,7 +87,7 @@ def manage_farms():
         "lat": float(payload["lat"]),
         "lon": float(payload["lon"]),
         "crop": crop_key,
-        "telegram_chat_id": str(payload["telegram_chat_id"]).strip()
+        "alert_topic": str(payload["alert_topic"]).strip()
     }
 
     res = supabase.table("monitored_farms").insert(new_farm).execute()

@@ -77,7 +77,7 @@ def analyze_crop_risks(df: pd.DataFrame, crop: str = "tomato") -> dict:
         avg_soil_moisture < profile["critical_soil_moisture"]
     )
 
-    # 3. Daylight-Only Safe Spraying Windows (06:00–18:00, low wind, low rain)
+    # 3. Daylight-Only Safe Spraying Windows (06:00-18:00, low wind, low rain)
     daylight_48h = next_48h[(next_48h.index.hour >= 6) & (next_48h.index.hour <= 18)]
     safe_spray_hours = daylight_48h[
         (daylight_48h["wind_speed_10m"] < 15.0) &

@@ -82,7 +82,10 @@ function renderCharts(ts) {
         { label: "Evapotranspiration Loss (mm)", data: ts.evapotranspiration_mm, backgroundColor: "#f97316" }
       ]
     },
-    options: { plugins: { legend: { labels: { color: "#e2e8f0" } } }, scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } } }
+    options: {
+      plugins: { legend: { labels: { color: "#e2e8f0" } } },
+      scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } }
+    }
   });
 
   tempChartInstance = new Chart(document.getElementById("tempChart"), {
@@ -94,7 +97,10 @@ function renderCharts(ts) {
         { label: "Min Temp (°C)", data: ts.temp_min_c, borderColor: "#10b981", tension: 0.3 }
       ]
     },
-    options: { plugins: { legend: { labels: { color: "#e2e8f0" } } }, scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } } }
+    options: {
+      plugins: { legend: { labels: { color: "#e2e8f0" } } },
+      scales: { x: { ticks: { color: "#94a3b8" } }, y: { ticks: { color: "#94a3b8" } } }
+    }
   });
 }
 
@@ -103,12 +109,13 @@ document.getElementById("crop").addEventListener("change", runAnalysis);
 
 document.getElementById("subscribeForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const topic = document.getElementById("alertTopic").value.trim();
   const payload = {
     farm_name: document.getElementById("farmName").value,
     lat: parseFloat(document.getElementById("lat").value),
     lon: parseFloat(document.getElementById("lon").value),
     crop: document.getElementById("crop").value,
-    telegram_chat_id: document.getElementById("chatId").value
+    alert_topic: topic
   };
 
   const res = await fetch("/api/farms", {
@@ -117,8 +124,8 @@ document.getElementById("subscribeForm").addEventListener("submit", async (e) =>
     body: JSON.stringify(payload)
   });
   const data = await res.json();
-  document.getElementById("statusMsg").textContent = res.ok
-    ? `Saved '${data.farm.farm_name}' for automated Telegram alerts!`
+  document.getElementById("statusMsg").innerHTML = res.ok
+    ? `Saved! Live alerts stream at <a href="https://ntfy.sh/${encodeURIComponent(topic)}" target="_blank" style="color:#38bdf8;">ntfy.sh/${topic}</a>`
     : `Save failed: ${data.error}`;
 });
 
