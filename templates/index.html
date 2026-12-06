@@ -3,94 +3,720 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AgroPulse — Hyper-Local Crop Risk & Telemetry Engine</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <title>AgroPulse — Crop Risk &amp; Microclimate Telemetry</title>
+
+  <!-- Leaflet Map CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
   <style>
-    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #10b981; --danger: #ef4444; --warn: #f59e0b; }
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); }
-    header { padding: 1rem 2rem; background: #020617; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
-    header h1 { margin: 0; font-size: 1.25rem; color: var(--accent); }
-    .container { display: grid; grid-template-columns: 1fr 1.2fr; gap: 1.5rem; padding: 1.5rem 2rem; max-width: 1440px; margin: auto; }
-    @media (max-width: 960px) { .container { grid-template-columns: 1fr; } }
-    .card { background: var(--card); border-radius: 12px; padding: 1.25rem; border: 1px solid #334155; }
-    #map { height: 380px; border-radius: 8px; margin-bottom: 1rem; }
-    .controls { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 0.5rem; margin-bottom: 1rem; }
-    input, select, button { padding: 0.6rem 0.75rem; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: var(--text); font-size: 0.9rem; }
-    button { background: var(--accent); color: #022c22; font-weight: 700; border: none; cursor: pointer; }
-    button:hover { opacity: 0.9; }
-    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; margin-bottom: 1rem; }
-    .metric-box { background: #0f172a; padding: 0.9rem; border-radius: 8px; border-left: 4px solid var(--accent); }
-    .metric-box.HIGH { border-left-color: var(--danger); }
-    .metric-box.MODERATE { border-left-color: var(--warn); }
-    .metric-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; }
-    .metric-val { font-size: 1.2rem; font-weight: 700; margin-top: 0.25rem; }
-    .spray-list { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
-    .pill { background: #064e3b; color: #a7f3d0; padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.8rem; }
-    .sub-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.5rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #334155; }
-    .chart-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; }
-    canvas { background: #0f172a; border-radius: 8px; padding: 0.5rem; }
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #15803d;
+      --primary-hover: #166534;
+      --accent-bg: #f0fdf4;
+      --accent-border: #86efac;
+      --danger: #dc2626;
+      --warn: #d97706;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 24px;
+      color: var(--primary);
+    }
+
+    header p {
+      margin: 2px 0 0 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* Onboarding Banner (#19) */
+    #onboarding-banner {
+      background: var(--accent-bg);
+      border: 1px solid var(--accent-border);
+      border-radius: 10px;
+      padding: 16px 40px 16px 20px;
+      margin-bottom: 20px;
+      position: relative;
+    }
+
+    #onboarding-banner h3 {
+      margin: 0 0 8px 0;
+      color: #14532d;
+      font-size: 16px;
+    }
+
+    #onboarding-banner ol {
+      margin: 0;
+      padding-left: 20px;
+      color: #166534;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    #onboarding-banner code {
+      background: #dcfce7;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+
+    .close-onboarding {
+      position: absolute;
+      top: 10px;
+      right: 12px;
+      background: transparent;
+      border: none;
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+      color: #166534;
+      width: auto;
+      padding: 4px 8px;
+    }
+
+    /* Main Desktop Grid */
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+
+    .card h2 {
+      margin: 0 0 12px 0;
+      font-size: 17px;
+      color: var(--text);
+    }
+
+    #map {
+      height: 380px;
+      width: 100%;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+
+    .map-hint {
+      margin: 8px 0 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* Form Controls */
+    .form-group {
+      margin-bottom: 12px;
+    }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: var(--text);
+    }
+
+    input, select {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      background: #fff;
+    }
+
+    input:focus, select:focus {
+      outline: 2px solid #86efac;
+      border-color: var(--primary);
+    }
+
+    .btn-group {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    button.btn-primary {
+      flex: 1;
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button.btn-primary:hover {
+      background: var(--primary-hover);
+    }
+
+    button.btn-secondary {
+      background: #f1f5f9;
+      color: var(--text);
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    #status-banner {
+      display: none;
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+    }
+
+    #status-banner.ok {
+      display: block;
+      background: #f0fdf4;
+      border: 1px solid #86efac;
+      color: #166534;
+    }
+
+    #status-banner.err {
+      display: block;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+    }
+
+    /* Telemetry KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+
+    .kpi-label {
+      font-size: 12px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+
+    /* Logs Table */
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .badge-LOW { background: #dcfce7; color: #166534; }
+    .badge-MODERATE { background: #fef3c7; color: #92400e; }
+    .badge-HIGH, .badge-CRITICAL { background: #fee2e2; color: #991b1b; }
+
+    /* ==========================================
+       MOBILE STACKING RULES (#12)
+       ========================================== */
+    @media (max-width: 768px) {
+      body {
+        padding: 12px;
+      }
+
+      header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+      }
+
+      .dashboard-grid,
+      .main-container,
+      .row,
+      .form-row {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .kpi-grid {
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      #map {
+        height: 280px !important;
+        width: 100% !important;
+      }
+
+      .card,
+      .panel,
+      form {
+        width: 100% !important;
+        padding: 14px;
+      }
+
+      .btn-group {
+        flex-direction: column;
+      }
+
+      input,
+      select,
+      button.btn-primary,
+      button.btn-secondary {
+        width: 100%;
+        font-size: 16px; /* Prevents iOS Safari auto-zoom on input focus */
+      }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <h1>AgroPulse // Micro-Climate & Crop Risk Telemetry</h1>
-    <span style="color: var(--muted); font-size: 0.85rem;">Click anywhere on the map to analyze soil & pathogen telemetry</span>
-  </header>
-
   <div class="container">
-    <div class="card">
-      <div id="map"></div>
-      <div class="controls">
-        <input type="number" id="lat" step="0.0001" value="17.3850" placeholder="Latitude" />
-        <input type="number" id="lon" step="0.0001" value="78.4867" placeholder="Longitude" />
-        <select id="crop">
-          <option value="tomato">Tomato (Late Blight)</option>
-          <option value="rice">Rice (Rice Blast)</option>
-          <option value="wheat">Wheat (Stripe Rust)</option>
-          <option value="cotton">Cotton (Boll Rot)</option>
-        </select>
-        <button id="analyzeBtn">Analyze</button>
+    <header>
+      <div>
+        <h1>AgroPulse</h1>
+        <p>Automated Microclimate Telemetry &amp; Crop Disease Risk Monitor</p>
       </div>
+      <div style="font-size: 13px; color: var(--muted);">
+        6-Hour Cloud Cron Active &bull; Push via <strong>ntfy.sh</strong>
+      </div>
+    </header>
 
-      <form id="subscribeForm" class="sub-form">
-        <input type="text" id="farmName" placeholder="Farm Name (e.g., North Plot)" required />
-        <input type="text" id="alertTopic" placeholder="Alert Topic (e.g., agropulse-farm-1)" required />
-        <button type="submit">Save & Alert</button>
-      </form>
-      <p id="statusMsg" style="font-size: 0.85rem; color: var(--accent); margin: 0.5rem 0 0;"></p>
+    <!-- 3-Step Farmer Onboarding Banner (#19) -->
+    <div id="onboarding-banner">
+      <button class="close-onboarding" onclick="dismissOnboarding()" aria-label="Close guide">&times;</button>
+      <h3>Quick Start: Get Live Crop Risk Alerts in 3 Steps</h3>
+      <ol>
+        <li><strong>Select Your Farm:</strong> Click your field on the map or enter latitude and longitude.</li>
+        <li><strong>Register an Alert Topic:</strong> Enter a unique topic name (e.g., <code>farm1</code>) and click <strong>Save &amp; Alert</strong>.</li>
+        <li><strong>Receive Push Notifications:</strong> Open <code>ntfy.sh/your-topic</code> in any browser or install the free <strong>ntfy</strong> mobile app and subscribe to that topic.</li>
+      </ol>
     </div>
 
-    <div class="card">
-      <div class="metrics">
-        <div class="metric-box" id="pathogenCard">
-          <div class="metric-label" id="pathogenTitle">Pathogen Risk</div>
-          <div class="metric-val" id="pathogenLevel">—</div>
-        </div>
-        <div class="metric-box" id="waterCard">
-          <div class="metric-label">7-Day Water Balance</div>
-          <div class="metric-val" id="waterBalance">—</div>
-        </div>
-        <div class="metric-box">
-          <div class="metric-label">Root Soil Moisture</div>
-          <div class="metric-val" id="soilMoisture">—</div>
-        </div>
+    <!-- Latest Telemetry KPI Cards -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Latest Risk Level</div>
+        <div class="kpi-value" id="kpi-risk">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Temp / Water Balance</div>
+        <div class="kpi-value" id="kpi-temp">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Humidity / Irrigation</div>
+        <div class="kpi-value" id="kpi-humidity">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Active Farms</div>
+        <div class="kpi-value" id="kpi-farms">0</div>
+      </div>
+    </div>
+
+    <!-- Map + Farm Subscription Form -->
+    <div class="dashboard-grid">
+      <div class="card">
+        <h2>Field Location Selector</h2>
+        <div id="map"></div>
+        <p class="map-hint">Tap anywhere on the map to update coordinates automatically.</p>
       </div>
 
-      <div style="margin-bottom: 1rem;">
-        <div class="metric-label">Optimal Daylight Spraying Windows (Next 48h)</div>
-        <div class="spray-list" id="sprayWindows"></div>
+      <div class="card">
+        <h2>Register Farm &amp; Push Alerts</h2>
+        <form id="subscribe-form">
+          <div class="form-group">
+            <label for="farm_name">Farm / Plot Name</label>
+            <input type="text" id="farm_name" name="farm_name" placeholder="e.g., North Paddy Plot" required />
+          </div>
+
+          <div class="form-group">
+            <label for="crop_type">Primary Crop</label>
+            <select id="crop_type" name="crop_type">
+              <option value="Rice">Rice / Paddy</option>
+              <option value="Cotton">Cotton</option>
+              <option value="wheat">Wheat</option>
+              <option value="Tomato">Tomato</option>
+              <option value="Chili">Chili</option>
+              <option value="General">General Crop</option>
+            </select>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="lat">Latitude</label>
+              <input type="number" step="any" id="lat" name="lat" value="17.5500" required />
+            </div>
+            <div class="form-group">
+              <label for="lon">Longitude</label>
+              <input type="number" step="any" id="lon" name="lon" value="78.4500" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="ntfy_topic">ntfy.sh Alert Topic</label>
+            <input type="text" id="ntfy_topic" name="ntfy_topic" placeholder="e.g., farm1" minlength="3" required />
+          </div>
+
+          <div class="btn-group">
+            <button type="submit" class="btn-primary" id="save-btn">Save &amp; Alert</button>
+            <button type="button" class="btn-secondary" id="test-btn" onclick="sendTestAlert()">Send Test Alert</button>
+          </div>
+
+          <div id="status-banner"></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Historical Telemetry Chart & Recent Risk Logs -->
+    <div class="dashboard-grid">
+      <div class="card">
+        <h2>Telemetry &amp; Water Balance Trend</h2>
+        <canvas id="telemetryChart" height="190"></canvas>
       </div>
 
-      <div class="chart-grid">
-        <canvas id="waterChart" height="130"></canvas>
-        <canvas id="tempChart" height="130"></canvas>
+      <div class="card">
+        <h2>Recent Cloud Risk Snapshots</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Farm</th>
+                <th>Temp / Balance</th>
+                <th>Humidity / Status</th>
+                <th>Risk</th>
+              </tr>
+            </thead>
+            <tbody id="logs-tbody">
+              <tr>
+                <td colspan="4" style="color: var(--muted);">Loading telemetry logs...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js"></script>
-  <script src="/static/app.js"></script>
+  <!-- Leaflet & Chart.js -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <script>
+    // --- 1. Onboarding Persistence (#19) ---
+    if (localStorage.getItem("agropulse_onboarded") === "1") {
+      document.getElementById("onboarding-banner").style.display = "none";
+    }
+    function dismissOnboarding() {
+      document.getElementById("onboarding-banner").style.display = "none";
+      localStorage.setItem("agropulse_onboarded", "1");
+    }
+
+    // --- 2. Interactive Leaflet Map ---
+    const defaultLat = 17.5500;
+    const defaultLon = 78.4500;
+    const map = L.map("map").setView([defaultLat, defaultLon], 10);
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 18,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+
+    let marker = L.marker([defaultLat, defaultLon]).addTo(map);
+
+    map.on("click", function (e) {
+      const lat = e.latlng.lat.toFixed(4);
+      const lon = e.latlng.lng.toFixed(4);
+      document.getElementById("lat").value = lat;
+      document.getElementById("lon").value = lon;
+      marker.setLatLng([lat, lon]);
+    });
+
+    // --- 3. Status Feedback Helper ---
+    function showStatus(message, isError = false) {
+      const banner = document.getElementById("status-banner");
+      banner.textContent = message;
+      banner.className = isError ? "err" : "ok";
+    }
+
+    // --- 4. Subscribe Form Submit -> POST /api/subscribe ---
+    document.getElementById("subscribe-form").addEventListener("submit", async function (e) {
+      e.preventDefault();
+      const saveBtn = document.getElementById("save-btn");
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving & Checking...";
+
+      const payload = {
+        farm_name: document.getElementById("farm_name").value,
+        crop_type: document.getElementById("crop_type").value,
+        lat: parseFloat(document.getElementById("lat").value),
+        lon: parseFloat(document.getElementById("lon").value),
+        ntfy_topic: document.getElementById("ntfy_topic").value.trim()
+      };
+
+      try {
+        const res = await fetch("/api/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showStatus(data.error || "Failed to save subscription.", true);
+        } else {
+          showStatus(data.message || "Farm saved and push alert sent!");
+          loadDashboardData();
+        }
+      } catch (err) {
+        showStatus("Network error while contacting server.", true);
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save & Alert";
+      }
+    });
+
+    // --- 5. Manual Test Alert -> POST /api/alert/test ---
+    async function sendTestAlert() {
+      const testBtn = document.getElementById("test-btn");
+      testBtn.disabled = true;
+      testBtn.textContent = "Sending...";
+
+      const payload = {
+        farm_name: document.getElementById("farm_name").value || "Demo Plot",
+        crop_type: document.getElementById("crop_type").value,
+        lat: parseFloat(document.getElementById("lat").value),
+        lon: parseFloat(document.getElementById("lon").value),
+        ntfy_topic: document.getElementById("ntfy_topic").value.trim() || "farm1"
+      };
+
+      try {
+        const res = await fetch("/api/alert/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showStatus(data.error || "Failed to send test alert.", true);
+        } else {
+          showStatus(`Test alert pushed to ntfy.sh/${data.topic} (Risk: ${data.analysis.risk_level})`);
+        }
+      } catch (err) {
+        showStatus("Network error while sending test alert.", true);
+      } finally {
+        testBtn.disabled = false;
+        testBtn.textContent = "Send Test Alert";
+      }
+    }
+
+    // --- 6. Load Supabase Logs & Farms + Render Chart ---
+    let chartInstance = null;
+
+    async function loadDashboardData() {
+      try {
+        const [logsRes, farmsRes] = await Promise.all([
+          fetch("/api/logs"),
+          fetch("/api/farms")
+        ]);
+        const logsJson = await logsRes.json();
+        const farmsJson = await farmsRes.json();
+
+        const logs = logsJson.logs || [];
+        const farms = farmsJson.farms || [];
+
+        document.getElementById("kpi-farms").textContent = farms.length;
+
+        // Plot saved farms on map
+        farms.forEach((f) => {
+          if (f.lat && f.lon) {
+            L.circleMarker([f.lat, f.lon], {
+              radius: 7,
+              color: "#15803d",
+              fillColor: "#22c55e",
+              fillOpacity: 0.8
+            })
+              .addTo(map)
+              .bindPopup(`<strong>${f.farm_name}</strong><br/>Topic: ${f.ntfy_topic}`);
+          }
+        });
+
+        const tbody = document.getElementById("logs-tbody");
+        if (logs.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="4" style="color: var(--muted);">No risk logs recorded yet. Submit a farm above to run the first check.</td></tr>';
+          return;
+        }
+
+        const latest = logs[0];
+        const latestRisk = latest.risk_level || latest.pathogen_risk_level || "--";
+        document.getElementById("kpi-risk").textContent = latestRisk;
+        document.getElementById("kpi-temp").textContent =
+          latest.temperature != null
+            ? `${latest.temperature} °C`
+            : (latest.net_water_balance_mm != null ? `${latest.net_water_balance_mm} mm` : "--");
+        document.getElementById("kpi-humidity").textContent =
+          latest.humidity != null
+            ? `${latest.humidity} %`
+            : (latest.irrigation_needed ? "Irrigate" : "Optimal");
+
+        tbody.innerHTML = logs
+          .slice(0, 8)
+          .map((row) => {
+            const risk = row.risk_level || row.pathogen_risk_level || "LOW";
+            const label = row.farm_name || (row.farm_id ? `Farm ${row.farm_id.slice(0, 6)}` : "Plot");
+            const tempVal =
+              row.temperature != null
+                ? `${row.temperature}&deg;C`
+                : (row.net_water_balance_mm != null ? `${row.net_water_balance_mm} mm` : "--");
+            const humVal =
+              row.humidity != null
+                ? `${row.humidity}%`
+                : (row.irrigation_needed ? "Irrigate" : "OK");
+            return `
+            <tr>
+              <td>${label}</td>
+              <td>${tempVal}</td>
+              <td>${humVal}</td>
+              <td><span class="badge badge-${risk}">${risk}</span></td>
+            </tr>`;
+          })
+          .join("");
+
+        const chronological = logs.slice(0, 12).reverse();
+        const labels = chronological.map((r) => {
+          const ts = r.recorded_at || r.created_at;
+          return ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+        });
+        const tempsOrBalance = chronological.map((r) =>
+          r.temperature != null ? r.temperature : r.net_water_balance_mm
+        );
+        const hums = chronological.map((r) => r.humidity);
+
+        const ctx = document.getElementById("telemetryChart").getContext("2d");
+        if (chartInstance) chartInstance.destroy();
+        chartInstance = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "Temp (°C) / Water Balance (mm)",
+                data: tempsOrBalance,
+                borderColor: "#dc2626",
+                backgroundColor: "rgba(220, 38, 38, 0.1)",
+                tension: 0.3
+              },
+              {
+                label: "Humidity (%)",
+                data: hums,
+                borderColor: "#0284c7",
+                backgroundColor: "rgba(2, 132, 199, 0.1)",
+                tension: 0.3
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            plugins: { legend: { position: "top" } }
+          }
+        });
+      } catch (err) {
+        console.error("Dashboard load error:", err);
+      }
+    }
+
+    loadDashboardData();
+  </script>
+
+  <!-- Cloudflare Web Analytics (#14): Replace YOUR_CLOUDFLARE_TOKEN after deploying on Render -->
+  <!-- <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "YOUR_CLOUDFLARE_TOKEN"}'></script> -->
 </body>
 </html>
