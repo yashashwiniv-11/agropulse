@@ -1,189 +1,276 @@
-import os
-import re
+﻿import os
+import requests
 from datetime import datetime, timezone
-from flask import Flask, Response, jsonify, render_template, request
+from dotenv import load_dotenv
+from flask import Flask, jsonify, render_template, request
+from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from supabase import Client, create_client
 
-from engine.analyzer import evaluate_crop_risk
-from engine.fetcher import fetch_microclimate_telemetry
-from engine.notifier import send_ntfy_alert
+from engine.fetcher import fetch_agro_telemetry
+from engine.analyzer import analyze_crop_risks
+
+load_dotenv()
 
 app = Flask(__name__)
+CORS(app)
 
-# Rate limiting to protect free-tier compute and external APIs
+# --- Rate Limiting (#8) ---
 limiter = Limiter(
-    get_remote_address,
+    key_func=get_remote_address,
     app=app,
-    default_limits=["60 per hour"],
+    default_limits=["200 per day", "60 per hour"],
     storage_uri="memory://",
 )
 
-# Supabase client initialization
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
-SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")
-supabase: Client | None = (
-    create_client(SUPABASE_URL, SUPABASE_KEY) if SUPABASE_URL and SUPABASE_KEY else None
-)
 
-VALID_CROPS = {"rice", "tomato", "wheat", "cotton"}
-TOPIC_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{3,64}$")
+@app.errorhandler(429)
+def ratelimit_handler(e):
+    return jsonify({
+        "status": "error",
+        "error": "Too many requests. Please wait a minute before trying again."
+    }), 429
 
 
-@app.route("/")
-def index():
-    """Render the main AgroPulse dashboard with latest telemetry summary."""
-    latest_summary = {
-        "risk_level": "LOW",
-        "temperature": "--",
-        "humidity": "--",
-        "water_balance": "--",
-        "active_farms": 0,
+# --- Supabase Client ---
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+
+
+def get_supabase() -> Client:
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        raise RuntimeError("Missing SUPABASE_URL or SUPABASE_KEY environment variables.")
+    return create_client(SUPABASE_URL, SUPABASE_KEY)
+
+
+# --- Helper: Extract Latest Reading from Telemetry DataFrame ---
+def extract_latest_metrics(df) -> dict:
+    if df is None or df.empty:
+        return {"temperature": None, "humidity": None}
+    latest = df.iloc[-1]
+    temp = latest.get("temperature_2m", latest.get("temperature"))
+    hum = latest.get("relative_humidity_2m", latest.get("humidity"))
+    return {
+        "temperature": round(float(temp), 1) if temp is not None else None,
+        "humidity": round(float(hum), 1) if hum is not None else None,
     }
 
-    if supabase:
-        try:
-            farms_res = supabase.table("farms").select("id", count="exact").execute()
-            latest_summary["active_farms"] = farms_res.count or 0
 
-            logs_res = (
-                supabase.table("risk_logs")
-                .select("*")
-                .order("created_at", desc=True)
-                .limit(1)
-                .execute()
-            )
-            if logs_res.data:
-                row = logs_res.data[0]
-                latest_summary["risk_level"] = row.get("risk_level", "LOW")
-                latest_summary["temperature"] = f"{row.get('water_balance_mm', 0):.1f} °C"
-                latest_summary["humidity"] = f"{row.get('humidity_pct', 0):.0f} %"
-        except Exception as exc:
-            app.logger.warning(f"Dashboard summary fetch fallback: {exc}")
-
-    return render_template("index.html", summary=latest_summary)
+# --- Helper: Send Push Alert via ntfy.sh ---
+def send_ntfy_alert(topic: str, title: str, message: str, priority: str = "default") -> bool:
+    clean_topic = topic.strip().lstrip("/")
+    if not clean_topic:
+        return False
+    url = f"https://ntfy.sh/{clean_topic}"
+    headers = {
+        "Title": title,
+        "Priority": priority,
+        "Tags": "seedling,warning" if priority in ("high", "urgent") else "seedling",
+    }
+    resp = requests.post(url, data=message.encode("utf-8"), headers=headers, timeout=10)
+    return resp.status_code == 200
 
 
-@app.route("/health")
-@limiter.exempt
+# ==========================================
+# DASHBOARD & READ ROUTES (GET)
+# ==========================================
+
+@app.route("/", methods=["GET"])
+def index():
+    return render_template("index.html")
+
+
+@app.route("/health", methods=["GET"])
 def health():
-    """Health check endpoint for UptimeRobot keep-alive monitoring."""
-    return jsonify(
-        {
-            "status": "ok",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }
-    )
+    return jsonify({"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()})
 
 
-@app.route("/sitemap.xml")
-@limiter.exempt
-def sitemap():
-    """XML sitemap for Google Search Console discovery."""
-    xml = """<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://agropulse-yj7j.onrender.com/</loc>
-    <changefreq>daily</changefreq>
-    <priority>1.0</priority>
-  </url>
-</urlset>"""
-    return Response(xml, mimetype="application/xml")
-
-
-@app.route("/robots.txt")
-@limiter.exempt
-def robots():
-    """Robots directive allowing full search engine indexing."""
-    content = (
-        "User-agent: *\n"
-        "Allow: /\n"
-        "Sitemap: https://agropulse-yj7j.onrender.com/sitemap.xml\n"
-    )
-    return Response(content, mimetype="text/plain")
-
-
-@app.route("/api/register-farm", methods=["POST"])
-@limiter.limit("10 per minute")
-def register_farm():
-    """Register a farm plot, run live risk analysis, persist, and dispatch alert."""
-    payload = request.get_json(silent=True) or {}
-
-    farm_name = str(payload.get("farm_name", "")).strip()[:80]
-    crop = str(payload.get("crop", "rice")).strip().lower()
-    topic = str(payload.get("ntfy_topic", "")).strip()
-
+@app.route("/api/logs", methods=["GET"])
+def get_risk_logs():
     try:
-        lat = float(payload.get("latitude"))
-        lon = float(payload.get("longitude"))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Valid latitude and longitude are required."}), 400
-
-    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-        return jsonify({"error": "Coordinates out of valid range."}), 400
-    if not farm_name:
-        return jsonify({"error": "Farm name is required."}), 400
-    if crop not in VALID_CROPS:
-        return jsonify({"error": f"Crop must be one of {sorted(VALID_CROPS)}."}), 400
-    if not TOPIC_PATTERN.match(topic):
-        return (
-            jsonify(
-                {
-                    "error": "Topic must be 3-64 characters using letters, numbers, hyphens, or underscores."
-                }
-            ),
-            400,
-        )
-
-    telemetry_df = fetch_microclimate_telemetry(lat, lon)
-    analysis = evaluate_crop_risk(telemetry_df, crop)
-
-    farm_id = None
-    if supabase:
-        farm_insert = (
-            supabase.table("farms")
-            .insert(
-                {
-                    "farm_name": farm_name,
-                    "crop": crop,
-                    "latitude": lat,
-                    "longitude": lon,
-                    "ntfy_topic": topic,
-                }
-            )
+        sb = get_supabase()
+        res = (
+            sb.table("risk_logs")
+            .select("*")
+            .order("created_at", desc=True)
+            .limit(30)
             .execute()
         )
-        if farm_insert.data:
-            farm_id = farm_insert.data[0]["id"]
-            supabase.table("risk_logs").insert(
-                {
-                    "farm_id": farm_id,
-                    "risk_level": analysis["risk_level"],
-                    "advisory": analysis["advisory"],
-                    "humidity_pct": analysis["avg_humidity"],
-                    "water_balance_mm": analysis["water_balance_mm"],
-                }
-            ).execute()
+        return jsonify({"status": "ok", "logs": res.data or []})
+    except Exception as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 500
 
-    alert_sent = send_ntfy_alert(
-        topic=topic,
-        farm_name=farm_name,
-        crop=crop,
-        risk_level=analysis["risk_level"],
-        advisory=analysis["advisory"],
-    )
 
-    return jsonify(
-        {
-            "status": "registered",
-            "farm_id": farm_id,
-            "analysis": analysis,
-            "alert_sent": alert_sent,
+@app.route("/api/farms", methods=["GET"])
+def get_farms():
+    try:
+        sb = get_supabase()
+        res = sb.table("farms").select("*").order("created_at", desc=True).execute()
+        return jsonify({"status": "ok", "farms": res.data or []})
+    except Exception as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 500
+
+
+# ==========================================
+# FORM & ALERT ROUTES (POST - Rate Limited)
+# ==========================================
+
+@app.route("/api/subscribe", methods=["POST"])
+@limiter.limit("10 per minute")
+def subscribe_farm():
+    """Saves a farm location + ntfy topic to Supabase and sends an instant test/risk alert."""
+    data = request.get_json(silent=True) or request.form.to_dict()
+
+    farm_name = (data.get("farm_name") or "My Farm").strip()
+    crop_type = (data.get("crop_type") or "tomato").strip().lower()
+    ntfy_topic = (data.get("ntfy_topic") or data.get("topic") or "").strip()
+
+    try:
+        lat = float(data.get("lat") or data.get("latitude"))
+        lon = float(data.get("lon") or data.get("longitude"))
+    except (TypeError, ValueError):
+        return jsonify({"status": "error", "error": "Valid latitude and longitude are required."}), 400
+
+    if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+        return jsonify({"status": "error", "error": "Coordinates out of valid range."}), 400
+
+    if not ntfy_topic or len(ntfy_topic) < 3:
+        return jsonify({"status": "error", "error": "Please enter an ntfy topic (at least 3 characters)."}), 400
+
+    try:
+        sb = get_supabase()
+
+        # 1. Save farm subscription in Supabase
+        farm_payload = {
+            "farm_name": farm_name,
+            "crop_type": crop_type,
+            "lat": lat,
+            "lon": lon,
+            "ntfy_topic": ntfy_topic,
         }
-    )
+        sb.table("farms").insert(farm_payload).execute()
 
+        # 2. Fetch live telemetry DataFrame & evaluate crop risks
+        df = fetch_agro_telemetry(lat, lon)
+        metrics = extract_latest_metrics(df)
+        analysis = analyze_crop_risks(df, crop=crop_type)
+
+        risk_level = (
+            analysis.get("risk_level")
+            or analysis.get("overall_risk")
+            or analysis.get("level")
+            or "LOW"
+        )
+        summary = (
+            analysis.get("summary")
+            or analysis.get("advisory")
+            or analysis.get("recommendation")
+            or "Telemetry check completed."
+        )
+
+        # 3. Log snapshot to risk_logs
+        log_payload = {
+            "farm_name": farm_name,
+            "lat": lat,
+            "lon": lon,
+            "temperature": metrics["temperature"],
+            "humidity": metrics["humidity"],
+            "risk_level": risk_level,
+            "summary": summary,
+        }
+        sb.table("risk_logs").insert(log_payload).execute()
+
+        # 4. Send instant ntfy.sh push confirmation + current risk status
+        priority = "high" if str(risk_level).upper() in ("HIGH", "CRITICAL") else "default"
+        alert_body = (
+            f"Farm: {farm_name} ({crop_type})\n"
+            f"Risk Level: {risk_level}\n"
+            f"Details: {summary}"
+        )
+        ntfy_sent = send_ntfy_alert(
+            topic=ntfy_topic,
+            title=f"AgroPulse Subscribed: {farm_name}",
+            message=alert_body,
+            priority=priority,
+        )
+
+        return jsonify({
+            "status": "ok",
+            "message": f"Saved {farm_name} and sent alert to ntfy.sh/{ntfy_topic}",
+            "ntfy_sent": ntfy_sent,
+            "weather": metrics,
+            "analysis": {**analysis, "risk_level": risk_level, "summary": summary},
+        }), 201
+
+    except Exception as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 500
+
+
+@app.route("/api/alert/test", methods=["POST"])
+@limiter.limit("10 per minute")
+def trigger_manual_alert():
+    """Runs an on-demand risk check for coordinates and pushes an immediate ntfy.sh alert."""
+    data = request.get_json(silent=True) or request.form.to_dict()
+    ntfy_topic = (data.get("ntfy_topic") or data.get("topic") or "farm1").strip()
+    farm_name = (data.get("farm_name") or "Demo Plot").strip()
+    crop_type = (data.get("crop_type") or "tomato").strip().lower()
+
+    try:
+        lat = float(data.get("lat") or data.get("latitude") or 17.55)
+        lon = float(data.get("lon") or data.get("longitude") or 78.45)
+    except (TypeError, ValueError):
+        return jsonify({"status": "error", "error": "Invalid coordinates provided."}), 400
+
+    try:
+        df = fetch_agro_telemetry(lat, lon)
+        metrics = extract_latest_metrics(df)
+        analysis = analyze_crop_risks(df, crop=crop_type)
+
+        risk_level = (
+            analysis.get("risk_level")
+            or analysis.get("overall_risk")
+            or analysis.get("level")
+            or "LOW"
+        )
+        summary = (
+            analysis.get("summary")
+            or analysis.get("advisory")
+            or analysis.get("recommendation")
+            or "Manual risk check completed."
+        )
+
+        priority = "high" if str(risk_level).upper() in ("HIGH", "CRITICAL") else "default"
+        sent = send_ntfy_alert(
+            topic=ntfy_topic,
+            title=f"AgroPulse Risk Alert [{risk_level}] - {farm_name}",
+            message=f"{summary}\nTemp: {metrics['temperature']}Â°C | Humidity: {metrics['humidity']}%",
+            priority=priority,
+        )
+
+        return jsonify({
+            "status": "ok",
+            "ntfy_sent": sent,
+            "topic": ntfy_topic,
+            "weather": metrics,
+            "analysis": {**analysis, "risk_level": risk_level, "summary": summary},
+        })
+    except Exception as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 500
+
+
+
+from flask import Response
+
+@app.route("/sitemap.xml")
+def sitemap():
+    xml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://agropulse-yj7j.onrender.com/</loc><changefreq>daily</changefreq><priority>1.0</priority></url></urlset>'
+    return Response(xml, mimetype="application/xml")
+
+@app.route("/robots.txt")
+def robots():
+    return Response("User-agent: *\nAllow: /\nSitemap: https://agropulse-yj7j.onrender.com/sitemap.xml\n", mimetype="text/plain")
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port, debug=False)
+    app.run(host="0.0.0.0", port=port, debug=True)
