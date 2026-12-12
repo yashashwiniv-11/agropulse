@@ -179,7 +179,7 @@ def subscribe_farm():
             "risk_level": risk_level,
             "summary": summary,
         }
-        sb.table("risk_logs").insert(log_payload).execute()
+        sb.table("risk_logs").insert(   log_payload).execute()
 
         # 4. Send instant ntfy.sh push confirmation + current risk status
         priority = "high" if str(risk_level).upper() in ("HIGH", "CRITICAL") else "default"
@@ -263,14 +263,17 @@ def trigger_manual_alert():
 from flask import Response
 
 @app.route("/sitemap.xml")
+@limiter.exempt
 def sitemap():
     xml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://agropulse-yj7j.onrender.com/</loc><changefreq>daily</changefreq><priority>1.0</priority></url></urlset>'
     return Response(xml, mimetype="application/xml")
 
 @app.route("/robots.txt")
+@limiter.exempt
 def robots():
     return Response("User-agent: *\nAllow: /\nSitemap: https://agropulse-yj7j.onrender.com/sitemap.xml\n", mimetype="text/plain")
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=True)
+
